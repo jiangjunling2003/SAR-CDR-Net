@@ -1,7 +1,0 @@
-path: ./data/HRSID_JPG # dataset root
-train: images/train
-val: images/val
-test: images/val
-
-nc: 1
-names: ['ship']
