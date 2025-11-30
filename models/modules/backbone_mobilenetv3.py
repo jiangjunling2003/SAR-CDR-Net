@@ -11,22 +11,22 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
-def h_sigmoid(x, inplace=True):
+def h_sigmoid_fn(x, inplace=True):
     return F.relu6(x + 3., inplace=inplace) / 6.
 
 
-class h_sigmoid(nn.Module):
+class HSigmoid(nn.Module):
     def __init__(self, inplace=True):
-        super(h_sigmoid, self).__init__()
+        super(HSigmoid, self).__init__()
         self.inplace = inplace
 
     def forward(self, x):
-        return h_sigmoid(x, self.inplace)
+        return h_sigmoid_fn(x, self.inplace)
 
 
-class h_swish(nn.Module):
+class HSwish(nn.Module):
     def __init__(self, inplace=True):
-        super(h_swish, self).__init__()
+        super(HSwish, self).__init__()
         self.inplace = inplace
 
     def forward(self, x):
@@ -50,7 +50,7 @@ class SqueezeBlock(nn.Module):
             nn.Linear(exp_size, exp_size // divide),
             nn.ReLU(inplace=True),
             nn.Linear(exp_size // divide, exp_size),
-            h_sigmoid()
+            HSigmoid()
         )
 
     def forward(self, x):
@@ -74,7 +74,7 @@ class MobileBlock(nn.Module):
         if self.nonLinear == "RE":
             activation = nn.ReLU
         else:
-            activation = h_swish
+            activation = HSwish
 
         self.conv = nn.Sequential(
             nn.Conv2d(in_channels, exp_size, kernel_size=1, stride=1, padding=0, bias=False),
@@ -153,7 +153,7 @@ class MobileNetV3Backbone(nn.Module):
         self.init_conv = nn.Sequential(
             nn.Conv2d(in_channels=in_ch, out_channels=init_conv_out, kernel_size=3, stride=2, padding=1),
             nn.BatchNorm2d(init_conv_out),
-            h_swish(inplace=True),
+            HSwish(inplace=True),
         )
 
         blocks = []
@@ -169,7 +169,7 @@ class MobileNetV3Backbone(nn.Module):
         self.out_conv1 = nn.Sequential(
             nn.Conv2d(out_conv1_in, out_conv1_out, kernel_size=1, stride=1),
             nn.BatchNorm2d(out_conv1_out),
-            h_swish(inplace=True),
+            HSwish(inplace=True),
         )
 
         self.apply(self._weights_init)

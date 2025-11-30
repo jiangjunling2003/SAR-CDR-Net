@@ -25,9 +25,10 @@ class AgentAttention(nn.Module):
         V = self.v(x).view(B, -1, H*W).permute(0, 2, 1)  # (B, HW, C)
 
         agent_K = self.k(agent).view(B, -1, 1)  # (B, C', 1)
-        agent_V = self.v(agent).view(B, -1, 1)  # (B, C, 1)
+        agent_V = self.v(agent).view(B, -1, 1).permute(0, 2, 1)  # (B, 1, C)
 
         att = torch.softmax(torch.matmul(Q, agent_K), dim=1)  # (B,HW,1)
+        # att (B, HW, 1)  matmul agent_V (B, 1, C) -> (B, HW, C)
         agent_att = torch.matmul(att, agent_V).permute(0, 2, 1).view(B, C, H, W)
 
         out = x + agent_att
@@ -49,8 +50,8 @@ class AgentFPN(nn.Module):
         C5 = self.agent_atts[2](C5)
 
         P5 = self.lateral_convs[2](C5)
-        P4 = self.lateral_convs[1](C4) + F.interpolate(P5, scale_factor=2, mode='nearest')
-        P3 = self.lateral_convs[0](C3) + F.interpolate(P4, scale_factor=2, mode='nearest')
+        P4 = self.lateral_convs[1](C4) + F.interpolate(P5, size=C4.shape[2:], mode='nearest')
+        P3 = self.lateral_convs[0](C3) + F.interpolate(P4, size=C3.shape[2:], mode='nearest')
 
         P5 = self.fusion_convs[2](P5)
         P4 = self.fusion_convs[1](P4)

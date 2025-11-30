@@ -8,12 +8,14 @@ and a minimal training loop placeholder. Replace internals with real training lo
 or call into your preferred detection library (e.g., Ultralytics YOLOv8).
 """
 import argparse
+import os
+import random
 import torch
 import yaml
 from utils.config import load_yaml, dict_to_ns
 from utils.model_factory import build_module
 import torch.nn as nn
-import torch
+import numpy as np
 
 
 class SimpleDetector(nn.Module):
@@ -52,7 +54,13 @@ def parse_args():
     p.add_argument('--data', required=True, help='path to dataset yaml')
     p.add_argument('--cfg', required=True, help='model config yaml')
     p.add_argument('--weights', default='', help='initial weights (.pt)')
-    p.add_argument('--device', default='cpu')
+    default_device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    p.add_argument('--device', default=default_device, help='device to run on, e.g. cpu or cuda:0')
+    p.add_argument('--amp', action='store_true', help='use automatic mixed precision')
+    p.add_argument('--seed', type=int, default=42, help='random seed')
+    p.add_argument('--deterministic', action='store_true', help='set deterministic cudnn behavior')
+    p.add_argument('--save-dir', default='runs', help='where to save checkpoints')
+    p.add_argument('--epochs', type=int, default=None, help='override epochs in config')
     return p.parse_args()
 
 def build_model_from_cfg(cfg):
@@ -63,12 +71,23 @@ def build_model_from_cfg(cfg):
     md = nn.ModuleDict()
     for m in modules:
         print(f'Loading module: {m}')
-        md[m] = build_module(m)
+        try:
+            md[m] = build_module(m)
+        except Exception as e:
+            raise RuntimeError(f"Failed to build module '{m}': {e}")
     # Return placeholder network (module dict) — real code should build full detector
     return md
 
 def main():
     args = parse_args()
+    # set seeds
+    torch.manual_seed(args.seed)
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    if args.deterministic:
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.deterministic = True
+
     data_cfg = load_yaml(args.data)
     model_cfg = load_yaml(args.cfg)
     print('Data cfg:', args.data)
@@ -81,13 +100,35 @@ def main():
     backbone_cfg = mcfg.get('backbone', {})
     bname = backbone_cfg.get('name')
     bparams = {k: v for k, v in backbone_cfg.items() if k != 'name'}
-    backbone = build_module(bname, **bparams)
+    try:
+        backbone = build_module(bname, **bparams)
+    except Exception as e:
+        raise RuntimeError(f'Error building backbone {bname}: {e}')
 
     # Neck
     neck_cfg = mcfg.get('neck', {})
     nname = neck_cfg.get('name')
     nparams = {k: v for k, v in neck_cfg.items() if k != 'name'}
-    neck = build_module(nname, **nparams)
+    # If neck expects specific in_channels, try to infer from backbone via a dry run
+    try:
+        # perform a quick dry-run to infer backbone feature channels
+        dummy_in_ch = backbone_cfg.get('in_ch', 1)
+        dry_size = model_cfg.get('train', {}).get('img_size', 256)
+        with torch.no_grad():
+            dummy = torch.zeros((1, dummy_in_ch, dry_size, dry_size))
+            feats = backbone(dummy)
+        inferred_in_channels = tuple([int(f.shape[1]) for f in feats])
+        # if user-provided in_channels doesn't match, override
+        user_in_ch = nparams.get('in_channels')
+        if user_in_ch is None or tuple(user_in_ch) != inferred_in_channels:
+            nparams['in_channels'] = inferred_in_channels
+    except Exception:
+        # if dry run fails, proceed and let the neck builder raise a clear error
+        pass
+    try:
+        neck = build_module(nname, **nparams)
+    except Exception as e:
+        raise RuntimeError(f'Error building neck {nname}: {e}')
 
     # Head
     head_cfg = mcfg.get('head', {})
@@ -96,28 +137,40 @@ def main():
     # ensure num_classes mapped
     if 'num_classes' in hparams:
         hparams['num_classes'] = data_cfg.get('nc', hparams['num_classes'])
-    head = build_module(hname, **hparams)
+    try:
+        head = build_module(hname, **hparams)
+    except Exception as e:
+        raise RuntimeError(f'Error building head {hname}: {e}')
 
     # extra modules
     extra = {}
     for m in mcfg.get('modules', []):
         if isinstance(m, str):
-            extra[m] = build_module(m)
+            try:
+                extra[m] = build_module(m)
+            except Exception as e:
+                raise RuntimeError(f'Error building module {m}: {e}')
         elif isinstance(m, dict):
             name = m.get('name')
             params = m.get('params', {})
-            extra[name] = build_module(name, **params)
+            try:
+                extra[name] = build_module(name, **params)
+            except Exception as e:
+                raise RuntimeError(f'Error building module {name}: {e}')
 
     detector = SimpleDetector(backbone, neck, head, extra_modules=extra)
 
     # If weights provided and file exists, attempt to load state_dict
     if args.weights:
-        try:
-            sd = torch.load(args.weights, map_location='cpu')
-            detector.load_state_dict(sd, strict=False)
-            print('Loaded weights file:', args.weights)
-        except Exception as e:
-            print('Warning: could not load weights:', e)
+        if not os.path.exists(args.weights):
+            print(f"Warning: weights file '{args.weights}' not found, continuing from scratch.")
+        else:
+            try:
+                sd = torch.load(args.weights, map_location='cpu')
+                detector.load_state_dict(sd, strict=False)
+                print('Loaded weights file:', args.weights)
+            except Exception as e:
+                print('Warning: could not load weights (attempted strict=False):', e)
 
     device = torch.device(args.device)
     detector.to(device)
@@ -132,13 +185,16 @@ def main():
         # convert images/.../train to labels/.../train by replacing 'images' with 'labels'
         return img_path.replace(os.path.sep + 'images' + os.path.sep, os.path.sep + 'labels' + os.path.sep)
 
-    import os
     train_labels = None
     val_labels = None
     if train_images and os.path.exists(train_images):
         train_labels = train_images.replace(os.path.sep + 'images' + os.path.sep, os.path.sep + 'labels' + os.path.sep)
     if val_images and os.path.exists(val_images):
         val_labels = val_images.replace(os.path.sep + 'images' + os.path.sep, os.path.sep + 'labels' + os.path.sep)
+    if not train_images or not os.path.exists(train_images):
+        raise FileNotFoundError(f"Train images path '{train_images}' not found. Please run datasets/convert_to_yolo.py or fix '{args.data}'.")
+    if not val_images or not os.path.exists(val_images):
+        raise FileNotFoundError(f"Val images path '{val_images}' not found. Please run datasets/convert_to_yolo.py or fix '{args.data}'.")
 
     train_dataset = YOLODataset(train_images, train_labels, img_size=model_cfg.get('train', {}).get('img_size', 640))
     val_dataset = YOLODataset(val_images, val_labels, img_size=model_cfg.get('train', {}).get('img_size', 640))
@@ -156,6 +212,8 @@ def main():
     epochs = model_cfg.get('train', {}).get('epochs', 1)
     save_dir = getattr(args, 'save_dir', 'runs')
     os.makedirs(save_dir, exist_ok=True)
+    if args.epochs is not None:
+        epochs = args.epochs
 
     # helper: encode targets per-scale
     def encode_targets_per_scale(boxes_list, feature_shapes):
@@ -201,46 +259,60 @@ def main():
         return cls_outs, box_outs
 
     # training loop
+    scaler = torch.cuda.amp.GradScaler(enabled=args.amp)
     for epoch in range(epochs):
         detector.train()
         running_loss = 0.0
         for i, (images, boxes_list) in enumerate(train_loader):
             images = images.to(device)
             # boxes_list: list of (Ni,5)
-            outputs = detector(images)
-            # outputs: {'cls':[B,1,Hf,Wf] x3, 'box':[B,4,Hf,Wf] x3}
-            feature_shapes = [(t.shape[2], t.shape[3]) for t in outputs['cls']]
-            cls_targets, box_targets = encode_targets_per_scale(boxes_list, feature_shapes)
-            cls_targets = [ct.to(device) for ct in cls_targets]
-            box_targets = [bt.to(device) for bt in box_targets]
+            with torch.cuda.amp.autocast(enabled=args.amp):
+                outputs = detector(images)
+                # outputs: {'cls':[B,1,Hf,Wf] x3, 'box':[B,4,Hf,Wf] x3}
+                feature_shapes = [(t.shape[2], t.shape[3]) for t in outputs['cls']]
+                cls_targets, box_targets = encode_targets_per_scale(boxes_list, feature_shapes)
+                cls_targets = [ct.to(device) for ct in cls_targets]
+                box_targets = [bt.to(device) for bt in box_targets]
 
-            loss = 0.0
-            for s in range(len(outputs['cls'])):
-                pred_cls = outputs['cls'][s]
-                pred_box = outputs['box'][s]
-                tgt_cls = cls_targets[s]
-                tgt_box = box_targets[s]
-                loss_cls = bce_loss(pred_cls, tgt_cls)
-                # mask for positive locations
-                mask = tgt_cls > 0.5
-                if mask.sum() > 0:
-                    loss_box = l1_loss(pred_box[mask.expand_as(pred_box)], tgt_box[mask.expand_as(tgt_box)])
-                else:
-                    loss_box = torch.tensor(0.0, device=device)
-                loss = loss + loss_cls + loss_box
+                loss = torch.tensor(0.0, device=device)
+                for s in range(len(outputs['cls'])):
+                    pred_cls = outputs['cls'][s]
+                    pred_box = outputs['box'][s]
+                    tgt_cls = cls_targets[s]
+                    tgt_box = box_targets[s]
+                    loss_cls = bce_loss(pred_cls, tgt_cls)
+                    # mask for positive locations
+                    mask = tgt_cls > 0.5
+                    if mask.sum() > 0:
+                        try:
+                            loss_box = l1_loss(pred_box[mask.expand_as(pred_box)], tgt_box[mask.expand_as(tgt_box)])
+                        except Exception:
+                            # fallback if shapes unexpected
+                            loss_box = torch.tensor(0.0, device=device)
+                    else:
+                        loss_box = torch.tensor(0.0, device=device)
+                    loss = loss + loss_cls + loss_box
 
             optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
+            if args.amp:
+                scaler.scale(loss).backward()
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                loss.backward()
+                optimizer.step()
 
-            running_loss += loss.item()
+            running_loss += float(loss.item())
             if i % 10 == 0:
                 print(f'Epoch {epoch+1}/{epochs} Batch {i}/{len(train_loader)} Loss {running_loss/(i+1):.4f}')
 
         # save checkpoint
         ckpt = os.path.join(save_dir, f'model_epoch{epoch+1}.pt')
-        torch.save(detector.state_dict(), ckpt)
-        print('Saved checkpoint', ckpt)
+        try:
+            torch.save(detector.state_dict(), ckpt)
+            print('Saved checkpoint', ckpt)
+        except Exception as e:
+            print('Warning: failed to save checkpoint:', e)
 
     print('Training complete')
 
