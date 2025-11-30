@@ -15,15 +15,14 @@ __pycache__/
 *.pyc
 runs/
 weights/
-data/**/images/train/*
-data/**/images/val/*
+
 .idea/
 .vscode/
 # ignore large dataset folders placed at workspace root
 datasets/
 
 # keep dataset yaml and metadata but ignore images/labels content inside data/*
-data/**/images/*
-data/**/labels/*
+# data/**/images/*
+# data/**/labels/*
 .env
 

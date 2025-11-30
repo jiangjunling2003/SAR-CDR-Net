@@ -1,0 +1,11 @@
+# SSDD SAR船舶检测数据集 - YOLO格式
+# 路径: F:\Code\SAR_study\datasets\SSDD_YOLO
+
+path: F:\Code\SAR-CDR-Net\datasets\SSDD_YOLO
+train: images/train
+val: images/val
+
+# 类别数量
+nc: 1
+# 类别名称
+names: ['ship']
