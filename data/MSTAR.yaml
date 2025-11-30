@@ -1,0 +1,7 @@
+path: ./data/MSTAR
+train: images/train
+val: images/val
+test: images/val
+
+nc: 10
+names: ['2S1','BMP2','BRDM_2','BTR_60','BTR70','D7','T62','T72','ZIL131','ZSU_23_4']
