@@ -1,0 +1,15 @@
+# Baseline YOLOv8n config placeholder for ablation
+model:
+  backbone:
+    name: YOLOv8n
+  neck:
+    name: PAN
+  head:
+    name: YOLOHead
+  modules: []
+
+train:
+  img_size: 640
+  batch_size: 16
+  epochs: 150
+  lr: 0.001

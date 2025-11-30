@@ -1,0 +1,17 @@
+# Ablation: YOLOv8n backbone replaced with MobileNetV3 (lightweight)
+model:
+  backbone:
+    name: MobileNetV3
+    in_ch: 1
+    base_ch: 32
+  neck:
+    name: PAN
+  head:
+    name: YOLOHead
+  modules: []
+
+train:
+  img_size: 640
+  batch_size: 16
+  epochs: 150
+  lr: 0.001

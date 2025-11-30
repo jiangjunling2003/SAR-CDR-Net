@@ -1,0 +1,12 @@
+torch>=1.12.0
+torchvision
+pyyaml
+opencv-python
+numpy
+tqdm
+albumentations
+mmcv
+# 可选：如果使用 Ultralytics YOLOv8，请安装 ultralytics
+# ultralytics
+complexPyTorch
+# Note: `mmcv` may need the full `mmcv-full` build for DeformConv on some systems.

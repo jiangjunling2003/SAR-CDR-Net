@@ -1,3 +1,16 @@
+# Python
+__pycache__/
+.vscode/
+.venv/
+*.pyc
+*.pth
+*.pt
+*.log
+
+# datasets and models
+datasets/**/JPEGImages/
+datasets/**/images/
+datasets/**/labels/
 __pycache__/
 *.pyc
 runs/

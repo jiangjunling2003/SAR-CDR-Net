@@ -1,0 +1,4 @@
+train: ../datasets/SSDD_JPEG/train/images
+val: ../datasets/SSDD_JPEG/val/images
+nc: 1
+names: ['ship']

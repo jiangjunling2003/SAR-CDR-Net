@@ -1,0 +1,24 @@
+# Ablation: MobileNetV3 + CDR module
+model:
+  backbone:
+    name: MobileNetV3
+    in_ch: 1
+    base_ch: 32
+    use_cdr_layers: [2]
+    use_deform: false
+  neck:
+    name: AgentFPN
+    in_channels: [64, 128, 256]
+    out_channels: 256
+  head:
+    name: YOLOHead
+    num_classes: 1
+  modules:
+    - name: CDR
+      params: {in_ch:1, out_ch:256}
+
+train:
+  img_size: 640
+  batch_size: 16
+  epochs: 150
+  lr: 0.001
